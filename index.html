@@ -12502,7 +12502,7 @@ async function callGeminiDirect(payload, apiKey) {
         systemInstruction: { parts: [{ text: sysPrompt }] },
         contents,
         generationConfig: payload.mode === 'study_guide_analyze'
-            ? { temperature: 0.3, maxOutputTokens: 8192, responseMimeType: 'application/json' }
+            ? { temperature: 0.3, maxOutputTokens: 32768, responseMimeType: 'application/json' }
             : { temperature: 0.6, maxOutputTokens: 2048 }
     };
 
@@ -12537,8 +12537,7 @@ async function callGeminiDirect(payload, apiKey) {
             if (!outText) throw new Error('AI không trả về nội dung.');
 
             if (payload.mode === 'study_guide_analyze') {
-                const cleaned = outText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-                const parsed = JSON.parse(cleaned);
+                const parsed = safeParseStudyGuideJSON(outText);
                 return { provider: model.toUpperCase(), mindmap: parsed.mindmap || null, strategy: parsed.strategy || '', quiz: Array.isArray(parsed.quiz) ? parsed.quiz : [] };
             }
             return { provider: model.toUpperCase(), reply: outText };
@@ -13616,6 +13615,55 @@ if (Array.isArray(guideQuizItems) && guideQuizItems.length) {
     setTimeout(dongBoQuyenNutAIKey, 1200);
     setTimeout(dongBoQuyenNutAIKey, 2500);
 })();
+
+
+function safeParseStudyGuideJSON(rawText) {
+    let cleaned = String(rawText || '').trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```\s*$/i, '')
+        .trim();
+    const firstBrace = cleaned.indexOf('{');
+    if (firstBrace > 0) cleaned = cleaned.slice(firstBrace);
+    // 1. Direct parse
+    try { return JSON.parse(cleaned); } catch (e) {}
+    // 2. Fix common trailing commas before } or ]
+    const noTrailing = cleaned.replace(/,\s*([}\]])/g, '$1');
+    try { return JSON.parse(noTrailing); } catch (e) {}
+    // 3. Recover truncated JSON cleanly: salvage mindmap + every complete quiz object!
+    const quizIdx = noTrailing.indexOf('"quiz"');
+    if (quizIdx > 0) {
+        const arrStart = noTrailing.indexOf('[', quizIdx);
+        if (arrStart > quizIdx) {
+            const prefix = noTrailing.slice(0, arrStart + 1);
+            const rest = noTrailing.slice(arrStart + 1);
+            // Walk character-by-character to find end of each complete top-level object inside quiz array
+            let depth = 0, inStr = false, esc = false, lastCompleteEnd = -1;
+            for (let i = 0; i < rest.length; i++) {
+                const ch = rest[i];
+                if (inStr) {
+                    if (esc) { esc = false; }
+                    else if (ch === '\\') { esc = true; }
+                    else if (ch === '"') { inStr = false; }
+                } else {
+                    if (ch === '"') inStr = true;
+                    else if (ch === '{') depth++;
+                    else if (ch === '}') {
+                        depth--;
+                        if (depth === 0) lastCompleteEnd = i;
+                    } else if (ch === ']' && depth === 0) {
+                        break;
+                    }
+                }
+            }
+            if (lastCompleteEnd > 0) {
+                const salvaged = prefix + rest.slice(0, lastCompleteEnd + 1) + ']}';
+                try { return JSON.parse(salvaged); } catch (e) {}
+            }
+        }
+    }
+    throw new Error('Dữ liệu AI trả về quá dài bị cắt giữa chừng. Bạn hãy thử bấm lại 1 lần nữa nhé!');
+}
 
 </script>
 
