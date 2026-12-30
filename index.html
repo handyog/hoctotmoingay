@@ -4035,6 +4035,7 @@ body:not(.light-mode) #mascotBubble.mascot-bubble::after {
 }
 
 </style>
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
 </head>
 <body class="light-mode">
 
@@ -5566,7 +5567,11 @@ service cloud.firestore {
                         </div>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                        <span class="ai-badge" id="aiEngineStatusBadge">AI Proxy · Sẵn sàng</span>
+                        <span class="ai-badge" id="aiEngineStatusBadge">AI · Chưa gắn Key</span>
+                        <button type="button" class="btn-secondary-cta" style="width:auto; padding:7px 12px; font-size:12.5px;" onclick="moModalCaiDatAI()">
+                            <i data-lucide="key-round" width="14" height="14"></i>
+                            <span>Gắn AI thật (Gemini)</span>
+                        </button>
                         <button class="btn-secondary-cta" style="width:auto; padding:8px 14px;" onclick="quayLaiDashboard()">
                             <i data-lucide="arrow-left" width="14" height="14"></i>
                             <span>Về Bảng Điểm</span>
@@ -11944,7 +11949,427 @@ guiTinSocratic = async function() {
     incrementStreakToday();
 };
 
+
+/* ==================== V2.2 SMART AI ENGINE + DOCX PARSER + RESET FIX ==================== */
+let socraticAttachedDocText = '';
+let socraticAttachedDocName = '';
+
+function getSavedGeminiKey() {
+    try { return (localStorage.getItem('htmn_user_gemini_key') || '').trim(); } catch (e) { return ''; }
+}
+function getSavedGeminiModel() {
+    try { return (localStorage.getItem('htmn_user_gemini_model') || 'gemini-2.5-flash').trim(); } catch (e) { return 'gemini-2.5-flash'; }
+}
+
+function capNhatBadgeTrangThaiAI() {
+    const badge = document.getElementById('aiEngineStatusBadge');
+    if (!badge) return;
+    const key = getSavedGeminiKey();
+    if (key) {
+        badge.innerText = 'AI Thật · GEMINI LIVE';
+        badge.style.background = 'rgba(15, 157, 118, 0.14)';
+        badge.style.color = '#0b7d5d';
+    } else {
+        badge.innerText = 'Chưa gắn AI Key (bấm để bật)';
+        badge.style.background = '';
+        badge.style.color = '';
+    }
+}
+
+function moModalCaiDatAI() {
+    const m = document.getElementById('aiKeyModal');
+    if (!m) return;
+    const inp = document.getElementById('geminiKeyInput');
+    const sel = document.getElementById('geminiModelSelect');
+    if (inp) inp.value = getSavedGeminiKey();
+    if (sel) sel.value = getSavedGeminiModel();
+    m.classList.remove('hidden');
+}
+
+function dongModalCaiDatAI() {
+    const m = document.getElementById('aiKeyModal');
+    if (m) m.classList.add('hidden');
+}
+
+function luuGeminiKey() {
+    const key = (document.getElementById('geminiKeyInput').value || '').trim();
+    const model = (document.getElementById('geminiModelSelect').value || 'gemini-2.5-flash').trim();
+    if (!key || key.length < 15) {
+        return showToast("Mã API Key không hợp lệ! Mã Gemini thường bắt đầu bằng AIza...", "warn");
+    }
+    try {
+        localStorage.setItem('htmn_user_gemini_key', key);
+        localStorage.setItem('htmn_user_gemini_model', model);
+    } catch (e) {}
+    capNhatBadgeTrangThaiAI();
+    dongModalCaiDatAI();
+    showToast("Đã bật AI thật (Gemini)! Giờ bạn có thể gửi file .docx, ảnh đề bài và hỏi đáp trực tiếp!");
+}
+
+function xoaGeminiKey() {
+    try {
+        localStorage.removeItem('htmn_user_gemini_key');
+    } catch (e) {}
+    const inp = document.getElementById('geminiKeyInput');
+    if (inp) inp.value = '';
+    capNhatBadgeTrangThaiAI();
+    showToast("Đã xóa mã Gemini Key trên trình duyệt.", "info");
+}
+
+function formatSimpleMarkdown(str) {
+    if (!str) return '';
+    const esc = String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    return esc
+        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+        .replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,0.06);padding:1px 5px;border-radius:4px;">$1</code>')
+        .replace(/\n/g, '<br>');
+}
+
+// Upgrade appendChatMsg to render readable bold/linebreaks
+appendChatMsg = function(boxId, role, label, text) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    const isUser = role === 'user';
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + (isUser ? 'user' : 'assistant');
+    div.innerHTML = `<div class="chat-msg-label">${label}</div><div class="chat-msg-body">${formatSimpleMarkdown(text)}</div>`;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+};
+
+// Extract real text from .docx using mammoth.js
+async function docNoiDungFileVanBan(file) {
+    const name = (file.name || '').toLowerCase();
+    if (file.type.startsWith('text/') || name.endsWith('.txt')) {
+        return await file.text();
+    }
+    if (name.endsWith('.docx')) {
+        if (typeof mammoth !== 'undefined') {
+            const arrBuf = await file.arrayBuffer();
+            const res = await mammoth.extractRawText({ arrayBuffer: arrBuf });
+            return (res.value || '').trim();
+        }
+        throw new Error('Không tải được thư viện đọc .docx (kiểm tra kết nối mạng).');
+    }
+    return '';
+}
+
+function buildSmartSystemPrompt(payload) {
+    const ctx = payload.studentContext || {};
+    const subj = ctx.subject || 'các môn THPT';
+    const goal = ctx.targetRankGoal || 'Giỏi';
+    if (payload.mode === 'socratic_tutor') {
+        const lvl = Number(ctx.hintLevel || 1);
+        const guideRule = lvl >= 4
+            ? 'Học sinh đã mở khóa lời giải đầy đủ: hãy giải chi tiết từng bước, nêu đáp án đúng và chia sẻ mẹo phòng thi.'
+            : (lvl === 3
+                ? 'Đang ở nấc gợi ý 3/3: hướng dẫn gần hoàn chỉnh, nếu học sinh hỏi trực tiếp đáp án hoặc đưa ra lựa chọn (như "câu 1 là đáp án A") thì HÃY nhận xét thẳng đúng hay sai và giải thích rõ vì sao!'
+                : 'Nếu học sinh đã đưa ra đáp án (vd: "câu 1 là A"), HÃY kiểm tra và phản hồi đúng/sai ngay rồi giải thích ngắn gọn. Nếu học sinh hỏi "cho đáp án câu X" hoặc hỏi bài cụ thể, hãy trích đúng nội dung câu đó từ đề bài (nếu có đính kèm), giải thích kiến thức + công thức + bước gợi ý rõ ràng, KHÔNG trả lời chung chung sáo rỗng.');
+        return `Bạn là Gia Sư Rồng Thông Thái trên website học tập HOCTOTMOINGAY (Việt Nam), chuyên môn ${subj}, mục tiêu học sinh là học lực ${goal}. Trả lời hoàn toàn bằng tiếng Việt rõ ràng, thân thiện, thông minh, dễ hiểu. ${guideRule}`;
+    }
+    if (payload.mode === 'debug_handwriting') {
+        return `Bạn là chuyên gia chấm bài ${subj} trên HOCTOTMOINGAY. Hãy soi kỹ ảnh bài làm hoặc lời giải học sinh gửi, chỉ ra CHÍNH XÁC dòng/bước sai đầu tiên (nếu có), giải thích lỗi sai và hướng dẫn sửa lại cho đúng. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.`;
+    }
+    if (payload.mode === 'study_guide_analyze') {
+        return `Bạn là AI gia sư ôn thi THPT trên HOCTOTMOINGAY. Hãy phân tích toàn bộ đề cương/đề thi học sinh gửi, trả về ĐÚNG 1 đối tượng JSON (không bọc markdown thừa nếu được) có cấu trúc: {"strategy": "Sơ đồ chiến lược ôn tập ngắn gọn 3 bước bám sát các câu/chương trong đề", "quiz": [{"q": "Câu hỏi trắc nghiệm bám sát đề cương", "options": ["Đáp án A", "Đáp án B", "Đáp án C", "Đáp án D"], "answer": 0, "explain": "Giải thích vì sao đáp án đó đúng"}]} với 4-5 câu hỏi chất lượng cao.`;
+    }
+    return `Bạn là trợ lý học tập thông minh trên HOCTOTMOINGAY, trả lời bằng tiếng Việt ngắn gọn, chính xác, hữu ích.`;
+}
+
+async function callGeminiDirect(payload, apiKey) {
+    const model = getSavedGeminiModel();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const sysPrompt = buildSmartSystemPrompt(payload);
+    const contents = [];
+
+    if (payload.mode === 'study_guide_analyze') {
+        contents.push({
+            role: 'user',
+            parts: [{ text: `Đề cương / đề thi học sinh gửi:\n\n${(payload.fileText || '').slice(0, 28000)}\n\nHãy lập chiến lược ôn tập và tạo 5 câu quiz trắc nghiệm bám sát nội dung trên.` }]
+        });
+    } else {
+        const msgs = Array.isArray(payload.messages) && payload.messages.length ? payload.messages : [{ role: 'user', content: 'Hãy giúp mình bài này.' }];
+        const docText = (payload.fileText || '').trim();
+        for (let i = 0; i < msgs.length; i++) {
+            const m = msgs[i];
+            const role = m.role === 'assistant' ? 'model' : 'user';
+            const parts = [];
+            let txt = m.content || '';
+            // Prepend attached document text to the first user message or latest user message
+            if (docText && i === 0 && role === 'user') {
+                txt = `[NỘI DUNG ĐỀ BÀI / TÀI LIỆU ĐÃ ĐÍNH KÈM]:\n${docText.slice(0, 24000)}\n\n[CÂU HỎI CỦA HỌC SINH]:\n${txt}`;
+            }
+            if (txt) parts.push({ text: txt });
+            if (i === msgs.length - 1 && Array.isArray(payload.images)) {
+                for (const dataUrl of payload.images) {
+                    const match = String(dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+                    if (match) {
+                        parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
+                    }
+                }
+            }
+            if (parts.length) contents.push({ role, parts });
+        }
+    }
+
+    const body = {
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        contents,
+        generationConfig: payload.mode === 'study_guide_analyze'
+            ? { temperature: 0.4, responseMimeType: 'application/json' }
+            : { temperature: 0.6, maxOutputTokens: 2048 }
+    };
+
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+        let errTxt = 'HTTP ' + res.status;
+        try {
+            const errJson = await res.json();
+            if (errJson && errJson.error && errJson.error.message) errTxt = errJson.error.message;
+        } catch (e) {}
+        throw new Error(errTxt);
+    }
+    const json = await res.json();
+    const outText = (((json.candidates || [])[0] || {}).content || {}).parts
+        ? json.candidates[0].content.parts.map(p => p.text || '').join('').trim()
+        : '';
+    if (!outText) throw new Error('AI không trả về nội dung.');
+
+    if (payload.mode === 'study_guide_analyze') {
+        const cleaned = outText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        const parsed = JSON.parse(cleaned);
+        return { provider: 'GEMINI-LIVE', strategy: parsed.strategy || '', quiz: Array.isArray(parsed.quiz) ? parsed.quiz : [] };
+    }
+    return { provider: 'GEMINI-LIVE', reply: outText };
+}
+
+// Override callAIProxy: Priority 1 = User's Gemini Key (instant & works everywhere) -> Priority 2 = /api/ai Vercel backend
+callAIProxy = async function(payload) {
+    const badge = document.getElementById('aiEngineStatusBadge');
+    setMascotState('thinking');
+    const userKey = getSavedGeminiKey();
+    if (userKey) {
+        try {
+            const data = await callGeminiDirect(payload, userKey);
+            if (badge) {
+                badge.innerText = 'AI Thật · GEMINI LIVE';
+                badge.style.background = 'rgba(15, 157, 118, 0.14)';
+                badge.style.color = '#0b7d5d';
+            }
+            setMascotState('cheer');
+            return data;
+        } catch (e) {
+            setMascotState('idle');
+            showToast("Lỗi gọi Gemini API: " + e.message, "error");
+            return { error: e.message };
+        }
+    }
+    try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 14000);
+        const res = await fetch('/api/ai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (badge) badge.innerText = `AI Proxy · ${(data.provider || 'LIVE').toUpperCase()}`;
+        setMascotState('cheer');
+        return data;
+    } catch (e) {
+        if (badge) badge.innerText = 'Chưa gắn AI Key (bấm để bật)';
+        setMascotState('idle');
+        return null;
+    }
+};
+
+// Upgrade xuLyFileSocratic to actually parse .docx text & remember it for the whole chat!
+xuLyFileSocratic = async function(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+        return showToast("File quá lớn (tối đa 10MB).", "warn");
+    }
+    const preview = document.getElementById('socraticAttachPreview');
+    const isImg = file.type.startsWith('image/');
+    const lower = (file.name || '').toLowerCase();
+
+    if (isImg) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            socraticAttachment = { name: file.name, type: file.type, isImage: true, dataUrl: e.target.result, text: '' };
+            preview.innerHTML = `<div class="socratic-attach-chip"><img src="${e.target.result}" style="width:24px;height:24px;border-radius:4px;object-fit:cover;"><span>${file.name}</span><button type="button" onclick="xoaDinhKemSocratic()" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;">×</button></div>`;
+            preview.classList.remove('hidden');
+            showToast(`Đã nạp ảnh "${file.name}" — bấm Gửi để AI đọc đề!`);
+        };
+        reader.readAsDataURL(file);
+    } else if (lower.endsWith('.docx') || lower.endsWith('.txt') || file.type.startsWith('text/')) {
+        try {
+            showToast(`Đang đọc nội dung file "${file.name}"...`, "info");
+            const extracted = await docNoiDungFileVanBan(file);
+            if (!extracted || extracted.length < 3) {
+                return showToast(`Không trích được chữ từ "${file.name}". Hãy chụp ảnh đề hoặc dán chữ trực tiếp!`, "warn");
+            }
+            socraticAttachment = { name: file.name, type: file.type, isImage: false, dataUrl: '', text: extracted };
+            socraticAttachedDocText = extracted;
+            socraticAttachedDocName = file.name;
+            preview.innerHTML = `<div class="socratic-attach-chip"><span>📄 ${file.name} (${extracted.length.toLocaleString()} ký tự)</span><button type="button" onclick="xoaDinhKemSocratic()" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;">×</button></div>`;
+            preview.classList.remove('hidden');
+            showToast(`Đã đọc xong "${file.name}" (${extracted.length.toLocaleString()} ký tự)! Giờ bạn cứ hỏi câu cụ thể nhé.`);
+        } catch (err) {
+            showToast("Không đọc được file .docx: " + err.message, "error");
+        }
+    } else {
+        socraticAttachment = { name: file.name, type: file.type, isImage: false, dataUrl: '', text: '' };
+        preview.innerHTML = `<div class="socratic-attach-chip"><span>📎 ${file.name} (nên dùng .docx, .txt hoặc ảnh)</span><button type="button" onclick="xoaDinhKemSocratic()" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:800;">×</button></div>`;
+        preview.classList.remove('hidden');
+    }
+};
+
+// Upgrade guiTinSocratic: always pass full extracted doc text + give honest clear guidance when no AI key is attached
+guiTinSocratic = async function() {
+    const inp = document.getElementById('socraticInput');
+    const text = (inp.value || '').trim();
+    if (!text && !socraticAttachment) return showToast("Hãy gõ câu hỏi hoặc đính kèm ảnh/file đề bài!", "warn");
+    const subject = document.getElementById('socraticSubject').value;
+    const att = socraticAttachment;
+    const displayText = att ? `${text ? text + '\n' : ''}[Đính kèm: ${att.name}]` : text;
+    inp.value = '';
+    xoaDinhKemSocratic();
+    appendChatMsg('socraticChatBox', 'user', 'Bạn · ' + subject, displayText);
+    socraticHistory.push({ role: 'user', content: text || `Hãy đọc file "${att ? att.name : ''}" và hướng dẫn mình làm câu đầu tiên.` });
+
+    const loadingId = 'socraticLoading_' + Date.now();
+    const box = document.getElementById('socraticChatBox');
+    if (box) {
+        const ld = document.createElement('div');
+        ld.id = loadingId;
+        ld.className = 'chat-msg assistant';
+        ld.innerHTML = `<div class="chat-msg-label">Long Gia Sư</div><div class="chat-msg-body">Đang đọc đề &amp; suy nghĩ lời giải...</div>`;
+        box.appendChild(ld);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    const remote = await callAIProxy({
+        mode: 'socratic_tutor',
+        messages: socraticHistory,
+        images: att && att.isImage ? [att.dataUrl] : [],
+        fileText: (att && att.text) ? att.text : socraticAttachedDocText,
+        studentContext: { subject, hintLevel: socraticHintLevel, targetRankGoal }
+    });
+
+    const ldEl = document.getElementById(loadingId);
+    if (ldEl) ldEl.remove();
+
+    let reply = '';
+    if (remote && remote.reply) {
+        reply = remote.reply;
+    } else if (remote && remote.error) {
+        reply = `Không gọi được AI thật (${remote.error}). Bạn bấm nút **"Gắn AI thật (Gemini)"** ở góc trên bên phải để kiểm tra lại mã API Key nhé.`;
+    } else {
+        reply = `**Chưa kết nối bộ não AI thật** nên mình chưa thể đọc hiểu nội dung câu hỏi${socraticAttachedDocName ? ` trong file "${socraticAttachedDocName}"` : ''} hay chấm đáp án chính xác.\n\n**Cách bật thông minh như ChatGPT/Gemini ngay lập tức (30 giây, miễn phí):**\nBấm nút **"Gắn AI thật (Gemini)"** ở góc trên bên phải → dán mã miễn phí lấy từ **aistudio.google.com/app/apikey**. Bật xong bạn hỏi lại câu này là AI đọc thẳng file đề và giải thích chi tiết ngay!`;
+    }
+    socraticHistory.push({ role: 'assistant', content: reply });
+    appendChatMsg('socraticChatBox', 'assistant', `Long Gia Sư · ${remote && remote.reply ? 'GEMINI' : 'Chưa gắn Key'}`, reply);
+    incrementStreakToday();
+};
+
+// Upgrade xuLyFileDeCuong: actually extract real text from .docx into #guideTextInput!
+xuLyFileDeCuong = async function(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const lbl = document.getElementById('guideFileLabel');
+    const ta = document.getElementById('guideTextInput');
+    lbl.innerHTML = `<b>Đang đọc:</b> ${file.name}...`;
+    const lower = (file.name || '').toLowerCase();
+    try {
+        if (lower.endsWith('.docx') || lower.endsWith('.txt') || file.type.startsWith('text/')) {
+            const extracted = await docNoiDungFileVanBan(file);
+            if (extracted && extracted.length > 5) {
+                ta.value = extracted;
+                lbl.innerHTML = `<b>Đã đọc thành công:</b> ${file.name} (${extracted.length.toLocaleString()} ký tự)`;
+                showToast(`Đã trích xuất toàn bộ chữ từ "${file.name}"! Bấm nút xanh để giải đề cương ngay.`);
+            } else {
+                lbl.innerHTML = `<b>Đã chọn:</b> ${file.name} (file không có chữ hoặc là ảnh scan)`;
+                showToast(`Không tìm thấy văn bản trong "${file.name}". Nếu là đề dạng ảnh scan, bạn dán chữ vào ô bên dưới hoặc dùng mục Hỏi Bài Từng Bước.`, 'warn');
+            }
+        } else {
+            lbl.innerHTML = `<b>Đã chọn:</b> ${file.name} (nên dùng .docx hoặc .txt để tự động trích chữ)`;
+            showToast(`File "${file.name}" không phải .docx/.txt. Bạn hãy dán nội dung vào ô bên dưới hoặc đổi sang file Word (.docx)!`, 'warn');
+        }
+    } catch (err) {
+        lbl.innerHTML = `<b>Lỗi đọc file:</b> ${file.name}`;
+        showToast("Lỗi đọc file .docx: " + err.message, "error");
+    }
+};
+
+// Upgrade Forgot Password modal feedback so users know clearly whether Firebase sent a reset link (and check Spam!)
+guiEmailDatLaiMatKhau = function() {
+    const email = (document.getElementById('forgotEmailInput').value || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) return showToast("Vui lòng nhập Gmail hợp lệ!", "warn");
+    if (!auth) return showToast("Không thể kết nối Firebase Auth.", "error");
+    auth.sendPasswordResetEmail(email).then(() => {
+        dongModalQuenMatKhau();
+        showToast(`Đã gửi link đặt lại mật khẩu về ${email}. Hãy kiểm tra cả hộp thư Spam / Thư rác!`);
+    }).catch(err => {
+        let msg = err.message || 'Lỗi không xác định';
+        if (err.code === 'auth/user-not-found') msg = 'Email này chưa từng đăng ký tài khoản trên web!';
+        else if (err.code === 'auth/invalid-email') msg = 'Địa chỉ Gmail không đúng định dạng!';
+        else if (err.code === 'auth/too-many-requests') msg = 'Bạn bấm gửi quá nhiều lần, vui lòng đợi vài phút rồi thử lại.';
+        showToast("Không gửi được email: " + msg, "error");
+    });
+};
+
+// Initialize AI badge on load
+try { capNhatBadgeTrangThaiAI(); } catch (e) {}
+
 </script>
+
+
+<!-- ==================== MODAL CÀI ĐẶT GEMINI API KEY ==================== -->
+<div class="modal-backdrop hidden" id="aiKeyModal" onclick="if(event.target===this) dongModalCaiDatAI()">
+    <div class="modal-card" style="max-width:480px;">
+        <div class="card-header-row" style="margin-bottom:12px;">
+            <div>
+                <div class="card-title">Kết Nối AI Thật (Google Gemini Miễn Phí)</div>
+                <div class="card-subtitle">Cho phép AI đọc trực tiếp file .docx, ảnh đề bài và giải đáp thông minh từng bước.</div>
+            </div>
+            <button type="button" class="btn-icon" onclick="dongModalCaiDatAI()" aria-label="Đóng">×</button>
+        </div>
+        <div style="font-size:13px; line-height:1.55; background:var(--surface-soft, #f3f7f5); padding:12px 14px; border-radius:12px; margin-bottom:14px;">
+            <b>Cách lấy mã miễn phí (30 giây):</b><br>
+            1. Mở <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="color:var(--accent-bright,#0f9d76); font-weight:700;">aistudio.google.com/app/apikey</a> → đăng nhập Gmail.<br>
+            2. Bấm <b>Create API key</b> → copy đoạn mã bắt đầu bằng <code>AIza...</code>.<br>
+            3. Dán vào ô bên dưới (mã chỉ lưu trên trình duyệt máy của bạn).
+        </div>
+        <div class="field-group">
+            <label class="field-label" for="geminiKeyInput">GEMINI API KEY</label>
+            <input type="password" id="geminiKeyInput" class="styled-input" placeholder="Dán mã AIza... vào đây">
+        </div>
+        <div class="field-group" style="margin-top:10px;">
+            <label class="field-label" for="geminiModelSelect">CHỌN ĐỜI MODEL</label>
+            <select id="geminiModelSelect" class="styled-input">
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Nhanh &amp; Thông minh — khuyên dùng)</option>
+                <option value="gemini-2.0-flash">Gemini 2.0 Flash (Dự phòng tốc độ cao)</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Giải toán khó chuyên sâu)</option>
+            </select>
+        </div>
+        <div style="display:flex; gap:10px; margin-top:16px; flex-wrap:wrap;">
+            <button type="button" class="btn-primary-cta" style="flex:1;" onclick="luuGeminiKey()">Lưu &amp; Bật AI Thật</button>
+            <button type="button" class="btn-secondary-cta" style="width:auto; padding:10px 14px;" onclick="xoaGeminiKey()">Xóa mã</button>
+        </div>
+    </div>
+</div>
 
 </body>
 </html>
