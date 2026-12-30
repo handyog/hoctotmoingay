@@ -12218,13 +12218,13 @@ function getSavedGeminiKey() {
 }
 function getSavedGeminiModel() {
     try {
-        const m = (localStorage.getItem('htmn_user_gemini_model') || 'gemini-3.5-flash-lite').trim();
-        if (m === 'gemini-2.5-flash' || m === 'gemini-2.0-flash') {
-            localStorage.setItem('htmn_user_gemini_model', 'gemini-3.5-flash-lite');
-            return 'gemini-3.5-flash-lite';
+        const m = (localStorage.getItem('htmn_user_gemini_model') || 'gemini-3.8-flash').trim();
+        if (/^gemini-2\./i.test(m)) {
+            localStorage.setItem('htmn_user_gemini_model', 'gemini-3.8-flash');
+            return 'gemini-3.8-flash';
         }
         return m;
-    } catch (e) { return 'gemini-3.5-flash-lite'; }
+    } catch (e) { return 'gemini-3.8-flash'; }
 }
 
 function capNhatBadgeTrangThaiAI() {
@@ -12463,9 +12463,8 @@ async function callGeminiDirect(payload, apiKey) {
     const preferred = getSavedGeminiModel();
     const candidates = Array.from(new Set([
         preferred,
-        'gemini-3.5-flash-lite',
-        'gemini-2.5-flash-lite',
-        'gemini-2.5-pro'
+        'gemini-3.8-flash',
+        'gemini-3.5-flash-lite'
     ]));
     const sysPrompt = buildSmartSystemPrompt(payload);
     const contents = [];
@@ -13350,11 +13349,10 @@ function detectAndNormalizeQuizItem(it) {
     const qText = String(it.q || it.question || '');
     const rawType = String(it.type || '').trim().toLowerCase();
 
-    // 1. TRUE / FALSE (Đúng/Sai - từng ý a, b, c, d)
-    const looksTF =
-        rawType === 'tf' || rawType === 'true_false' || rawType === 'truefalse' || rawType === 'dung_sai' ||
-        (Array.isArray(it.statements) && it.statements.length > 0) ||
-        /đúng\s*(?:hay|\/|hoặc)\s*sai|chọn\s+đúng\s+hoặc\s+sai|phần\s*ii\b/i.test(qText);
+    // 1. TRUE / FALSE (Đúng/Sai - từng ý a, b, c, d) — ONLY when truly TF (has statements or explicit tf type without single MCQ correct index)
+    const hasStatements = Array.isArray(it.statements) && it.statements.length > 0;
+    const hasMcqOptions = Array.isArray(it.options) && it.options.length >= 2 && typeof it.correct === 'number';
+    const looksTF = hasStatements || ((rawType === 'tf' || rawType === 'true_false' || rawType === 'truefalse' || rawType === 'dung_sai') && !hasMcqOptions);
 
     if (looksTF) {
         let stmts = [];
@@ -13645,9 +13643,8 @@ if (Array.isArray(guideQuizItems) && guideQuizItems.length) {
         <div class="field-group" style="margin-top:10px;">
             <label class="field-label" for="geminiModelSelect">CHỌN ĐỜI MODEL</label>
             <select id="geminiModelSelect" class="styled-input">
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Mới nhất, Nhanh &amp; Thông minh — khuyên dùng)</option>
-                <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Dự phòng)</option>
-                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Giải toán khó chuyên sâu)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Mới nhất &amp; Thông minh nhất — khuyên dùng)</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Siêu nhanh dự phòng)</option>
             </select>
         </div>
         <div style="display:flex; gap:10px; margin-top:16px; flex-wrap:wrap;">
