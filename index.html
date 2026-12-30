@@ -5827,7 +5827,7 @@ service cloud.firestore {
                     </div>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                         <span class="ai-badge" id="aiEngineStatusBadge">AI · Chưa gắn Key</span>
-                        <button type="button" class="btn-secondary-cta" style="width:auto; padding:7px 12px; font-size:12.5px;" onclick="moModalCaiDatAI()">
+                        <button type="button" id="btnAiKeySetup" class="btn-secondary-cta hidden" style="width:auto; padding:7px 12px; font-size:12.5px;" onclick="moModalCaiDatAI()">
                             <i data-lucide="key-round" width="14" height="14"></i>
                             <span>Gắn AI thật (Gemini)</span>
                         </button>
@@ -13448,7 +13448,7 @@ phanTichDeCuongVaTaoQuiz = async function() {
         stratBox.innerHTML = `<div class="advisor-item warn">Lỗi gọi AI thật: ${remote.error}</div>`;
         return;
     } else {
-        showToast("Hãy bấm nút Gắn AI thật (Gemini) ở góc trên để giải đủ cả 4 dạng câu hỏi!", "warn");
+        showToast(currentUser && currentUser.email === "duybe782010@gmail.com" ? "Hãy bấm nút Gắn AI thật (Gemini) ở góc trên để giải đề!" : "Hệ thống AI đang bảo trì tạm thời, vui lòng quay lại sau!", "warn");
         return;
     }
     renderGuideQuiz();
@@ -13554,6 +13554,70 @@ renderGuideQuiz = function() {
 if (Array.isArray(guideQuizItems) && guideQuizItems.length) {
     try { renderGuideQuiz(); } catch (e) {}
 }
+
+
+/* ==================== V2.8 ADMIN-ONLY AI KEY SETUP ==================== */
+(function() {
+    function laAdminHTMN() {
+        return !!(typeof currentUser !== 'undefined' && currentUser && String(currentUser.email || '').toLowerCase() === 'duybe782010@gmail.com');
+    }
+
+    function dongBoQuyenNutAIKey() {
+        const btn = document.getElementById('btnAiKeySetup');
+        const badge = document.getElementById('aiEngineStatusBadge');
+        const isAdmin = laAdminHTMN();
+        if (btn) btn.classList.toggle('hidden', !isAdmin);
+        if (badge && !isAdmin) {
+            badge.innerText = 'Trợ Lý AI · Sẵn sàng';
+            badge.style.background = '';
+            badge.style.color = '';
+        }
+    }
+
+    const _v28OrigCapNhatBadge = typeof capNhatBadgeTrangThaiAI === 'function' ? capNhatBadgeTrangThaiAI : null;
+    window.capNhatBadgeTrangThaiAI = capNhatBadgeTrangThaiAI = function() {
+        if (_v28OrigCapNhatBadge) _v28OrigCapNhatBadge();
+        dongBoQuyenNutAIKey();
+    };
+
+    const _v28OrigMoModalAI = typeof moModalCaiDatAI === 'function' ? moModalCaiDatAI : null;
+    window.moModalCaiDatAI = moModalCaiDatAI = function() {
+        if (!laAdminHTMN()) {
+            return showToast("Chức năng này chỉ dành cho Quản trị viên (Admin)!", "error");
+        }
+        if (_v28OrigMoModalAI) return _v28OrigMoModalAI();
+    };
+
+    const _v28OrigLuuKey = typeof luuGeminiKey === 'function' ? luuGeminiKey : null;
+    window.luuGeminiKey = luuGeminiKey = function() {
+        if (!laAdminHTMN()) {
+            return showToast("Bạn không có quyền thay đổi cấu hình AI!", "error");
+        }
+        if (_v28OrigLuuKey) return _v28OrigLuuKey();
+    };
+
+    const _v28OrigXoaKey = typeof xoaGeminiKey === 'function' ? xoaGeminiKey : null;
+    window.xoaGeminiKey = xoaGeminiKey = function() {
+        if (!laAdminHTMN()) {
+            return showToast("Bạn không có quyền thay đổi cấu hình AI!", "error");
+        }
+        if (_v28OrigXoaKey) return _v28OrigXoaKey();
+    };
+
+    const _v28OrigMoTroLy = typeof moTroLyAI === 'function' ? moTroLyAI : null;
+    if (_v28OrigMoTroLy) {
+        window.moTroLyAI = moTroLyAI = function(subTab) {
+            const r = _v28OrigMoTroLy(subTab);
+            dongBoQuyenNutAIKey();
+            return r;
+        };
+    }
+
+    // Re-check periodically right after Firebase auth finishes initializing
+    setTimeout(dongBoQuyenNutAIKey, 300);
+    setTimeout(dongBoQuyenNutAIKey, 1200);
+    setTimeout(dongBoQuyenNutAIKey, 2500);
+})();
 
 </script>
 
