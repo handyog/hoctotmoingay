@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tra cứu điểm chuẩn Đại học 2026</title>
+</head>
+<body>
+  <div id="tra-cuu-diem-chuan" style="max-width: 900px; margin: 20px auto; font-family: sans-serif; padding: 0 15px;">
+    <a href="index.html" style="text-decoration: none; color: #007bff;">← Quay lại trang chủ</a>
+    <h2>Tra cứu điểm chuẩn Đại học 2026</h2>
+
+    <div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap;">
+      <input type="text" id="searchInput" placeholder="Nhập tên trường, mã trường (VD: BKA) hoặc tên ngành..." 
+             style="flex: 2; padding: 10px; min-width: 250px;">
+      
+      <select id="toHopFilter" style="flex: 1; padding: 10px; min-width: 150px;">
+        <option value="">Tất cả tổ hợp</option>
+        <option value="A00">A00 (Toán, Lý, Hóa)</option>
+        <option value="A01">A01 (Toán, Lý, Anh)</option>
+        <option value="B00">B00 (Toán, Hóa, Sinh)</option>
+        <option value="C00">C00 (Văn, Sử, Địa)</option>
+        <option value="D01">D01 (Toán, Văn, Anh)</option>
+      </select>
+    </div>
+
+    <p id="ketQuaCount" style="color: #666; font-size: 14px;">Đang tải dữ liệu...</p>
+
+    <table border="1" cellspacing="0" cellpadding="8" style="width: 100%; border-collapse: collapse; text-align: left;">
+      <thead>
+        <tr style="background: #f4f4f4;">
+          <th>Mã trường</th>
+          <th>Tên trường</th>
+          <th>Tên ngành</th>
+          <th>Tổ hợp</th>
+          <th>Điểm chuẩn</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    let allRecords = [];
+
+    fetch("diem_chuan_2026.json")
+      .then(res => res.json())
+      .then(data => {
+        data.forEach(school => {
+          school.diem_chuan.forEach(nganh => {
+            allRecords.push({
+              ma_truong: school.ma_truong,
+              ten_truong: school.ten_truong,
+              ten_nganh: nganh.ten_nganh,
+              to_hop: nganh.to_hop,
+              diem_chuan: nganh.diem_chuan
+            });
+          });
+        });
+        renderTable();
+      })
+      .catch(err => {
+        document.getElementById("ketQuaCount").innerText = "Lỗi tải dữ liệu! Hãy mở web bằng Live Server.";
+        console.error(err);
+      });
+
+    function renderTable() {
+      const keyword = document.getElementById("searchInput").value.toLowerCase().trim();
+      const toHop = document.getElementById("toHopFilter").value;
+
+      const filtered = allRecords.filter(item => {
+        const matchKeyword = !keyword ||
+          item.ma_truong.toLowerCase().includes(keyword) ||
+          item.ten_truong.toLowerCase().includes(keyword) ||
+          item.ten_nganh.toLowerCase().includes(keyword);
+
+        const matchToHop = !toHop || item.to_hop.toUpperCase().includes(toHop);
+        return matchKeyword && matchToHop;
+      });
+
+      const total = filtered.length;
+      const displayList = filtered.slice(0, 50);
+
+      document.getElementById("ketQuaCount").innerText = 
+        `Tìm thấy ${total} kết quả` + (total > 50 ? " (đang hiển thị 50 kết quả đầu tiên)" : "");
+
+      const tbody = document.getElementById("tableBody");
+      tbody.innerHTML = displayList.map(item => `
+        <tr>
+          <td><b>${item.ma_truong}</b></td>
+          <td>${item.ten_truong}</td>
+          <td>${item.ten_nganh}</td>
+          <td>${item.to_hop}</td>
+          <td><b style="color: #d9534f;">${item.diem_chuan}</b></td>
+        </tr>
+      `).join("");
+    }
+
+    document.getElementById("searchInput").addEventListener("input", renderTable);
+    document.getElementById("toHopFilter").addEventListener("change", renderTable);
+  </script>
+</body>
+</html>
