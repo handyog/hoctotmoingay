@@ -11958,7 +11958,14 @@ function getSavedGeminiKey() {
     try { return (localStorage.getItem('htmn_user_gemini_key') || '').trim(); } catch (e) { return ''; }
 }
 function getSavedGeminiModel() {
-    try { return (localStorage.getItem('htmn_user_gemini_model') || 'gemini-2.5-flash').trim(); } catch (e) { return 'gemini-2.5-flash'; }
+    try {
+        const m = (localStorage.getItem('htmn_user_gemini_model') || 'gemini-3.5-flash-lite').trim();
+        if (m === 'gemini-2.5-flash' || m === 'gemini-2.0-flash') {
+            localStorage.setItem('htmn_user_gemini_model', 'gemini-3.5-flash-lite');
+            return 'gemini-3.5-flash-lite';
+        }
+        return m;
+    } catch (e) { return 'gemini-3.5-flash-lite'; }
 }
 
 function capNhatBadgeTrangThaiAI() {
@@ -12034,8 +12041,8 @@ appendChatMsg = function(boxId, role, label, text) {
     if (!box) return;
     const isUser = role === 'user';
     const div = document.createElement('div');
-    div.className = 'chat-msg ' + (isUser ? 'user' : 'assistant');
-    div.innerHTML = `<div class="chat-msg-label">${label}</div><div class="chat-msg-body">${formatSimpleMarkdown(text)}</div>`;
+    div.className = 'ai-msg ' + (isUser ? 'user' : 'bot');
+    div.innerHTML = `<div class="ai-msg-meta">${label}</div><div>${formatSimpleMarkdown(text)}</div>`;
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
 };
@@ -12254,8 +12261,8 @@ guiTinSocratic = async function() {
     if (box) {
         const ld = document.createElement('div');
         ld.id = loadingId;
-        ld.className = 'chat-msg assistant';
-        ld.innerHTML = `<div class="chat-msg-label">Long Gia Sư</div><div class="chat-msg-body">Đang đọc đề &amp; suy nghĩ lời giải...</div>`;
+        ld.className = 'ai-msg bot';
+        ld.innerHTML = `<div class="ai-msg-meta">Long Gia Sư</div><div>Đang đọc đề &amp; suy nghĩ lời giải...</div>`;
         box.appendChild(ld);
         box.scrollTop = box.scrollHeight;
     }
@@ -12280,7 +12287,7 @@ guiTinSocratic = async function() {
         reply = `**Chưa kết nối bộ não AI thật** nên mình chưa thể đọc hiểu nội dung câu hỏi${socraticAttachedDocName ? ` trong file "${socraticAttachedDocName}"` : ''} hay chấm đáp án chính xác.\n\n**Cách bật thông minh như ChatGPT/Gemini ngay lập tức (30 giây, miễn phí):**\nBấm nút **"Gắn AI thật (Gemini)"** ở góc trên bên phải → dán mã miễn phí lấy từ **aistudio.google.com/app/apikey**. Bật xong bạn hỏi lại câu này là AI đọc thẳng file đề và giải thích chi tiết ngay!`;
     }
     socraticHistory.push({ role: 'assistant', content: reply });
-    appendChatMsg('socraticChatBox', 'assistant', `Long Gia Sư · ${remote && remote.reply ? 'GEMINI' : 'Chưa gắn Key'}`, reply);
+    appendChatMsg('socraticChatBox', 'assistant', `Long Gia Sư · ${remote && remote.reply ? 'GEMINI LIVE' : (remote && remote.error ? 'Lỗi API' : 'Chưa gắn Key')}`, reply);
     incrementStreakToday();
 };
 
@@ -12359,8 +12366,8 @@ try { capNhatBadgeTrangThaiAI(); } catch (e) {}
         <div class="field-group" style="margin-top:10px;">
             <label class="field-label" for="geminiModelSelect">CHỌN ĐỜI MODEL</label>
             <select id="geminiModelSelect" class="styled-input">
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Nhanh &amp; Thông minh — khuyên dùng)</option>
-                <option value="gemini-2.0-flash">Gemini 2.0 Flash (Dự phòng tốc độ cao)</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Mới nhất, Nhanh &amp; Thông minh — khuyên dùng)</option>
+                <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Dự phòng)</option>
                 <option value="gemini-2.5-pro">Gemini 2.5 Pro (Giải toán khó chuyên sâu)</option>
             </select>
         </div>
