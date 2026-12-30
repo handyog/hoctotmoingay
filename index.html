@@ -13343,6 +13343,218 @@ if (Array.isArray(guideQuizItems) && guideQuizItems.length) {
     try { renderGuideQuiz(); } catch (e) {}
 }
 
+
+/* ==================== V2.7 STRICT 4-TYPE EXAM ROUTING + AI ESSAY GRADING ==================== */
+function detectAndNormalizeQuizItem(it) {
+    if (!it) return { type: 'mcq', q: '', options: [], correct: 0, statements: [], answer: '', explain: '' };
+    const qText = String(it.q || it.question || '');
+    const rawType = String(it.type || '').trim().toLowerCase();
+
+    // 1. TRUE / FALSE (Đúng/Sai - từng ý a, b, c, d)
+    const looksTF =
+        rawType === 'tf' || rawType === 'true_false' || rawType === 'truefalse' || rawType === 'dung_sai' ||
+        (Array.isArray(it.statements) && it.statements.length > 0) ||
+        /đúng\s*(?:hay|\/|hoặc)\s*sai|chọn\s+đúng\s+hoặc\s+sai|phần\s*ii\b/i.test(qText);
+
+    if (looksTF) {
+        let stmts = [];
+        if (Array.isArray(it.statements) && it.statements.length) {
+            stmts = it.statements.map((st, idx) => ({
+                label: st.label || String.fromCharCode(97 + idx),
+                text: st.text || st.statement || st.content || String(st),
+                answer: parseBoolAnswer(st.answer !== undefined ? st.answer : (st.isTrue !== undefined ? st.isTrue : st.correct))
+            }));
+        } else if (Array.isArray(it.options) && it.options.length) {
+            const ansArr = Array.isArray(it.answers) ? it.answers : (Array.isArray(it.correct) ? it.correct : []);
+            stmts = it.options.map((opt, idx) => ({
+                label: String.fromCharCode(97 + idx),
+                text: typeof opt === 'string' ? opt.replace(/^[a-dA-D][).:\-]\s*/, '') : (opt.text || ''),
+                answer: ansArr[idx] !== undefined ? parseBoolAnswer(ansArr[idx]) : false
+            }));
+        }
+        return { type: 'tf', q: qText, options: [], correct: 0, statements: stmts, answer: '', explain: it.explain || '' };
+    }
+
+    // 2. SHORT ANSWER (Trả lời ngắn)
+    const looksShort =
+        rawType === 'short' || rawType === 'short_answer' || rawType === 'tra_loi_ngan' || rawType === 'fill' ||
+        (/trả\s*lời\s*ngắn|điền\s*(?:số|đáp\s*án)|phần\s*iii\b/i.test(qText) && (!Array.isArray(it.options) || it.options.length === 0));
+
+    if (looksShort) {
+        return {
+            type: 'short',
+            q: qText,
+            options: [],
+            correct: 0,
+            statements: [],
+            answer: String(it.answer !== undefined ? it.answer : (it.correctAnswer !== undefined ? it.correctAnswer : '')).trim(),
+            explain: it.explain || ''
+        };
+    }
+
+    // 3. ESSAY (Tự luận)
+    const looksEssay =
+        rawType === 'essay' || rawType === 'tu_luan' || rawType === 'written' ||
+        (!Array.isArray(it.options) || it.options.length === 0);
+
+    if (looksEssay) {
+        return {
+            type: 'essay',
+            q: qText,
+            options: [],
+            correct: 0,
+            statements: [],
+            answer: String(it.answer || it.solution || it.modelAnswer || ''),
+            explain: it.explain || it.rubric || ''
+        };
+    }
+
+    // 4. MULTIPLE CHOICE (Trắc nghiệm nhiều lựa chọn — chọn 1 đáp án duy nhất)
+    return {
+        type: 'mcq',
+        q: qText,
+        options: Array.isArray(it.options) ? it.options : [],
+        correct: typeof it.correct === 'number' ? it.correct : (typeof it.answer === 'number' ? it.answer : 0),
+        statements: [],
+        answer: '',
+        explain: it.explain || ''
+    };
+}
+
+// Re-wire phanTichDeCuongVaTaoQuiz to ALWAYS normalize all 4 types strictly + save state
+phanTichDeCuongVaTaoQuiz = async function() {
+    const text = (document.getElementById('guideTextInput').value || '').trim();
+    if (!text) return showToast("Hãy tải file đề cương (.docx/.txt) hoặc dán nội dung vào ô!", "warn");
+
+    const stratBox = document.getElementById('guideStrategyBox');
+    stratBox.className = '';
+    stratBox.style.marginTop = '10px';
+    stratBox.innerHTML = `<div class="advisor-item info">Đang đọc toàn bộ đề (${text.length.toLocaleString()} ký tự), vẽ <b>Sơ Đồ Tư Duy</b> và phân loại đúng <b>4 dạng câu hỏi</b> (Trắc nghiệm · Đúng/Sai · Trả lời ngắn · Tự luận)...</div>`;
+
+    const remote = await callAIProxy({
+        mode: 'study_guide_analyze',
+        fileText: text,
+        studentContext: { targetRankGoal }
+    });
+
+    if (remote && Array.isArray(remote.quiz) && remote.quiz.length) {
+        stratBox.innerHTML = renderMindmapHTML(remote.mindmap, remote.strategy);
+        guideQuizItems = remote.quiz.map(detectAndNormalizeQuizItem);
+        // Reset previous TF selections for new exam
+        window.tfSelections = {};
+        if (typeof tfSelections === 'object') Object.keys(tfSelections).forEach(k => delete tfSelections[k]);
+        showToast(`Đã tạo Sơ Đồ Tư Duy & tách chuẩn ${guideQuizItems.length} câu hỏi đủ các dạng!`);
+    } else if (remote && remote.error) {
+        stratBox.innerHTML = `<div class="advisor-item warn">Lỗi gọi AI thật: ${remote.error}</div>`;
+        return;
+    } else {
+        showToast("Hãy bấm nút Gắn AI thật (Gemini) ở góc trên để giải đủ cả 4 dạng câu hỏi!", "warn");
+        return;
+    }
+    renderGuideQuiz();
+    try { if (typeof saveGuideState === 'function') saveGuideState(); } catch (e) {}
+    incrementStreakToday();
+};
+
+// AI Essay Grading function!
+window.chamBaiTuLuanAI = async function(qi) {
+    const item = guideQuizItems[qi];
+    const ta = document.getElementById(`essayInp_${qi}`);
+    const exp = document.getElementById(`quizExp_${qi}`);
+    if (!item || !ta || !exp) return;
+    const studentAns = (ta.value || '').trim();
+    if (!studentAns) return showToast("Hãy viết lời giải của bạn vào ô trước khi nhờ AI chấm nhé!", "warn");
+
+    exp.classList.remove('hidden');
+    exp.innerHTML = 'Đang chấm bài tự luận của bạn theo thang điểm...';
+    const remote = await callAIProxy({
+        mode: 'debug_handwriting',
+        messages: [{
+            role: 'user',
+            content: `Hãy chấm bài tự luận sau:\n\n[ĐỀ BÀI]: ${item.q}\n\n[ĐÁP ÁN MẪU / Ý CHÍNH]: ${item.answer}\n${item.explain ? '[THANG ĐIỂM]: ' + item.explain : ''}\n\n[BÀI LÀM CỦA HỌC SINH]: ${studentAns}\n\nHãy chấm rõ: (1) Đạt khoảng mấy/10 điểm, (2) Ý nào làm đúng, (3) Ý nào thiếu hoặc sai cần sửa, (4) Gợi ý hoàn chỉnh.`
+        }],
+        studentContext: { subject: 'Ôn thi THPT', targetRankGoal }
+    });
+    if (remote && remote.reply) {
+        exp.innerHTML = `<div style="font-weight:800;color:#6d28d9;margin-bottom:4px;">🤖 Nhận xét &amp; Chấm điểm tự luận (AI):</div>${formatSimpleMarkdown(remote.reply)}`;
+    } else {
+        exp.innerHTML = `<div style="font-weight:800;color:#6d28d9;margin-bottom:4px;">📝 Lời giải mẫu để bạn tự đối chiếu:</div>${formatSimpleMarkdown(item.answer || '')}`;
+    }
+};
+
+// Re-wire renderGuideQuiz so EACH question type renders its EXACT proper interactive widget
+renderGuideQuiz = function() {
+    const sec = document.getElementById('guideQuizSection');
+    const box = document.getElementById('guideQuizContainer');
+    sec.classList.remove('hidden');
+    guideQuizItems = guideQuizItems.map(detectAndNormalizeQuizItem);
+
+    const counts = { mcq: 0, tf: 0, short: 0, essay: 0 };
+    guideQuizItems.forEach(it => { counts[it.type] = (counts[it.type] || 0) + 1; });
+    const parts = [];
+    if (counts.mcq) parts.push(`${counts.mcq} TN`);
+    if (counts.tf) parts.push(`${counts.tf} Đ/S`);
+    if (counts.short) parts.push(`${counts.short} TLN`);
+    if (counts.essay) parts.push(`${counts.essay} Tự luận`);
+    document.getElementById('guideQuizScoreBadge').innerText = `${guideQuizItems.length} câu` + (parts.length ? ` (${parts.join(' · ')})` : '');
+
+    box.innerHTML = guideQuizItems.map((item, qi) => {
+        if (item.type === 'tf') {
+            return `<div class="quiz-card" id="quizCard_${qi}">
+                <span class="quiz-type-badge tf">ĐÚNG / SAI · Từng ý a, b, c, d</span>
+                <div style="font-weight:700;font-size:13.5px;line-height:1.45;">Câu ${qi + 1}: ${formatSimpleMarkdown(item.q)}</div>
+                <div style="display:flex;flex-direction:column;gap:6px;">
+                    ${item.statements.map((st, si) => `<div class="tf-row" id="tfRow_${qi}_${si}">
+                        <span style="font-size:13px;line-height:1.45;flex:1;"><b>${st.label || String.fromCharCode(97 + si)})</b> ${formatSimpleMarkdown(st.text || '')}</span>
+                        <div class="tf-btns">
+                            <button type="button" class="tf-btn" onclick="window.chonTFItem(${qi}, ${si}, true, this)">Đúng</button>
+                            <button type="button" class="tf-btn" onclick="window.chonTFItem(${qi}, ${si}, false, this)">Sai</button>
+                        </div>
+                    </div>`).join('')}
+                </div>
+                <button type="button" class="btn-secondary-cta" style="width:auto;align-self:flex-start;padding:7px 14px;font-size:12.5px;" onclick="window.chamCauTF(${qi})">Chấm câu Đúng/Sai này</button>
+                <div class="hidden" id="quizExp_${qi}" style="font-size:12.5px;color:var(--text-primary);padding:10px 12px;border-radius:10px;background:var(--bg-surface);border-left:3px solid #2563eb;line-height:1.55;"></div>
+            </div>`;
+        }
+        if (item.type === 'short') {
+            return `<div class="quiz-card" id="quizCard_${qi}">
+                <span class="quiz-type-badge short">TRẢ LỜI NGẮN · Nhập đáp án</span>
+                <div style="font-weight:700;font-size:13.5px;line-height:1.45;">Câu ${qi + 1}: ${formatSimpleMarkdown(item.q)}</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <input type="text" id="shortInp_${qi}" class="styled-input" style="max-width:240px;" placeholder="Ghi đúng đáp án (vd: 0,25 hoặc 12)...">
+                    <button type="button" class="btn-primary-cta" style="width:auto;padding:9px 16px;font-size:12.5px;" onclick="window.chamCauShort(${qi})">Kiểm tra &amp; Xem giải</button>
+                </div>
+                <div class="hidden" id="quizExp_${qi}" style="font-size:12.5px;color:var(--text-primary);padding:10px 12px;border-radius:10px;background:var(--bg-surface);border-left:3px solid #d97706;line-height:1.55;"></div>
+            </div>`;
+        }
+        if (item.type === 'essay') {
+            return `<div class="quiz-card" id="quizCard_${qi}">
+                <span class="quiz-type-badge essay">TỰ LUẬN · Trình bày chi tiết</span>
+                <div style="font-weight:700;font-size:13.5px;line-height:1.45;">Câu ${qi + 1}: ${formatSimpleMarkdown(item.q)}</div>
+                <textarea id="essayInp_${qi}" class="styled-input" rows="4" placeholder="Ghi chi tiết các bước giải của bạn vào đây..."></textarea>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-primary-cta" style="width:auto;padding:8px 16px;font-size:12.5px;" onclick="window.chamBaiTuLuanAI(${qi})">AI Chấm bài tự luận</button>
+                    <button type="button" class="btn-secondary-cta" style="width:auto;padding:8px 14px;font-size:12.5px;" onclick="window.xemLoiGiaiTuLuan(${qi})">Xem lời giải mẫu &amp; Thang điểm</button>
+                </div>
+                <div class="hidden" id="quizExp_${qi}" style="font-size:12.5px;color:var(--text-primary);padding:10px 12px;border-radius:10px;background:var(--bg-surface);border-left:3px solid #7c3aed;line-height:1.6;"></div>
+            </div>`;
+        }
+        return `<div class="quiz-card" id="quizCard_${qi}">
+            <span class="quiz-type-badge mcq">TRẮC NGHIỆM · Chọn 1 đáp án</span>
+            <div style="font-weight:700;font-size:13.5px;line-height:1.45;">Câu ${qi + 1}: ${formatSimpleMarkdown(item.q)}</div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+                ${item.options.map((opt, oi) => `<button type="button" class="quiz-opt" onclick="chonDapAnQuiz(${qi}, ${oi}, this)">${String.fromCharCode(65 + oi)}. ${formatSimpleMarkdown(opt)}</button>`).join('')}
+            </div>
+            <div class="hidden" id="quizExp_${qi}" style="font-size:12.5px;color:var(--text-primary);padding:8px 10px;border-radius:10px;background:var(--bg-surface);border-left:3px solid var(--accent);line-height:1.5;"></div>
+        </div>`;
+    }).join('');
+};
+
+// Re-render saved guide items cleanly right away on load
+if (Array.isArray(guideQuizItems) && guideQuizItems.length) {
+    try { renderGuideQuiz(); } catch (e) {}
+}
+
 </script>
 
 
