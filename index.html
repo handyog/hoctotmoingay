@@ -4202,29 +4202,43 @@ body:not(.light-mode) #mascotBubble.mascot-bubble::after {
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 10px;
+    padding: 10px 12px;
     border-radius: 10px;
     background: var(--bg-surface, #fff);
-    border: 1px solid rgba(15,23,42,0.08);
+    border: 1px solid var(--border-subtle, rgba(148,163,184,0.28));
+    color: var(--text-primary, #0f172a);
     flex-wrap: wrap;
 }
-.tf-row.correct { border-color: #10b981; background: rgba(16,185,129,0.09); }
-.tf-row.wrong { border-color: #ef4444; background: rgba(239,68,68,0.08); }
-.tf-btns { display: flex; gap: 6px; flex-shrink: 0; }
+.tf-row.correct { border-color: #10b981; background: rgba(16,185,129,0.12); }
+.tf-row.wrong { border-color: #ef4444; background: rgba(239,68,68,0.11); }
+.tf-btns { display: flex; gap: 8px; flex-shrink: 0; }
 .tf-btn {
-    padding: 5px 12px;
+    padding: 6px 14px;
     border-radius: 8px;
-    border: 1.5px solid rgba(15,23,42,0.16);
-    background: transparent;
+    border: 1.5px solid var(--border-subtle, rgba(148,163,184,0.45));
+    background: rgba(148,163,184,0.08);
+    color: var(--text-primary, #0f172a);
     font-weight: 700;
-    font-size: 12px;
+    font-size: 12.5px;
     cursor: pointer;
-    transition: all .15s;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+    transition: all .15s ease;
 }
-.tf-btn.active {
-    background: #0f9d76;
-    color: #fff;
-    border-color: #0f9d76;
+.tf-btn:hover { border-color: #0f9d76; background: rgba(15,157,118,0.12); }
+.tf-btn.active,
+.tf-btn.active-true {
+    background: #0f9d76 !important;
+    color: #ffffff !important;
+    border-color: #0f9d76 !important;
+    box-shadow: 0 3px 10px rgba(15,157,118,0.28);
+}
+.tf-btn.active-false {
+    background: #e11d48 !important;
+    color: #ffffff !important;
+    border-color: #e11d48 !important;
+    box-shadow: 0 3px 10px rgba(225,29,72,0.28);
 }
 .quiz-type-badge {
     display: inline-block;
@@ -13221,6 +13235,114 @@ try {
 
 
 })();
+
+/* ==================== V2.6 FIX TRUE/FALSE SELECTION, VISIBILITY & NORMALIZATION ==================== */
+window.tfSelections = (typeof tfSelections !== 'undefined' ? tfSelections : {});
+
+function parseBoolAnswer(v) {
+    if (typeof v === 'boolean') return v;
+    const s = String(v || '').trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'đúng' || s === 'dung' || s === 'đ' || s === 'd' || s === 't') return true;
+    return false;
+}
+
+function normalizeQuizItem(it) {
+    if (!it) return { type: 'mcq', q: '', options: [], correct: 0, statements: [], answer: '', explain: '' };
+    const rawType = String(it.type || '').toLowerCase();
+    const isTF = rawType === 'tf' || rawType === 'true_false' || rawType === 'dung_sai' || Array.isArray(it.statements);
+    if (isTF) {
+        let stmts = [];
+        if (Array.isArray(it.statements) && it.statements.length) {
+            stmts = it.statements.map((st, idx) => ({
+                label: st.label || String.fromCharCode(97 + idx),
+                text: st.text || st.statement || st.content || String(st),
+                answer: parseBoolAnswer(st.answer !== undefined ? st.answer : (st.isTrue !== undefined ? st.isTrue : st.correct))
+            }));
+        } else if (Array.isArray(it.options) && it.options.length) {
+            const ansArr = Array.isArray(it.answers) ? it.answers : (Array.isArray(it.correct) ? it.correct : []);
+            stmts = it.options.map((opt, idx) => ({
+                label: String.fromCharCode(97 + idx),
+                text: typeof opt === 'string' ? opt : (opt.text || ''),
+                answer: ansArr[idx] !== undefined ? parseBoolAnswer(ansArr[idx]) : false
+            }));
+        }
+        return {
+            type: 'tf',
+            q: it.q || '',
+            options: [],
+            correct: 0,
+            statements: stmts,
+            answer: '',
+            explain: it.explain || ''
+        };
+    }
+    const t = rawType || ((Array.isArray(it.options) && it.options.length) ? 'mcq' : (it.answer !== undefined ? 'short' : 'essay'));
+    return {
+        type: t,
+        q: it.q || '',
+        options: Array.isArray(it.options) ? it.options : [],
+        correct: typeof it.correct === 'number' ? it.correct : (typeof it.answer === 'number' ? it.answer : 0),
+        statements: [],
+        answer: (typeof it.answer === 'string' || typeof it.answer === 'number') ? String(it.answer) : '',
+        explain: it.explain || ''
+    };
+}
+
+window.chonTFItem = chonTFItem = function(qi, si, val, btn) {
+    if (!window.tfSelections[qi]) window.tfSelections[qi] = {};
+    window.tfSelections[qi][si] = val;
+    if (typeof tfSelections === 'object') {
+        if (!tfSelections[qi]) tfSelections[qi] = {};
+        tfSelections[qi][si] = val;
+    }
+    const row = btn ? btn.closest('.tf-row') : document.getElementById(`tfRow_${qi}_${si}`);
+    if (row) {
+        row.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active', 'active-true', 'active-false'));
+        if (btn) btn.classList.add(val ? 'active-true' : 'active-false');
+    }
+    try { if (typeof saveGuideState === 'function') saveGuideState(); } catch (e) {}
+};
+
+window.chamCauTF = chamCauTF = function(qi) {
+    const rawItem = guideQuizItems[qi];
+    const item = normalizeQuizItem(rawItem);
+    if (!item || !item.statements.length) return showToast("Không tìm thấy các ý a, b, c, d của câu này!", "warn");
+    const sel = (window.tfSelections && window.tfSelections[qi]) || (typeof tfSelections === 'object' && tfSelections[qi]) || {};
+    const answeredCount = Object.keys(sel).length;
+    if (answeredCount === 0) {
+        return showToast("Hãy bấm chọn Đúng hoặc Sai cho từng ý a, b, c, d trước khi chấm nhé!", "warn");
+    }
+    let rightCount = 0;
+    item.statements.forEach((st, si) => {
+        const row = document.getElementById(`tfRow_${qi}_${si}`);
+        const picked = sel[si];
+        const ans = !!st.answer;
+        if (row) {
+            row.classList.remove('correct', 'wrong');
+            if (picked === ans) { row.classList.add('correct'); rightCount++; }
+            else { row.classList.add('wrong'); }
+        }
+    });
+    const exp = document.getElementById(`quizExp_${qi}`);
+    if (exp) {
+        const ansList = item.statements.map(s => `<b>${(s.label || '').toUpperCase()}:</b> ${s.answer ? 'Đúng' : 'Sai'}`).join(' · ');
+        exp.innerHTML = `<b>Kết quả: ${rightCount}/${item.statements.length} ý đúng</b> (${ansList})<br>${formatSimpleMarkdown(item.explain || '')}`;
+        exp.classList.remove('hidden');
+    }
+    if (rightCount < item.statements.length) {
+        pushDnaError('Đề cương', 'knowledge', `Sai ý Đúng/Sai: ${(item.q || '').slice(0, 55)}`, false);
+    }
+};
+
+window.chamCauShort = chamCauShort;
+window.xemLoiGiaiTuLuan = xemLoiGiaiTuLuan;
+
+// Re-normalize any already-loaded guideQuizItems right now on load!
+if (Array.isArray(guideQuizItems) && guideQuizItems.length) {
+    guideQuizItems = guideQuizItems.map(normalizeQuizItem);
+    try { renderGuideQuiz(); } catch (e) {}
+}
+
 </script>
 
 
