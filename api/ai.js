@@ -58,10 +58,9 @@ module.exports = async (req, res) => {
     const sysPrompt = promptFn(studentContext || {});
 
     const candidates = Array.from(new Set([
-      process.env.AI_MODEL || 'gemini-3.5-flash-lite',
-      'gemini-3.5-flash-lite',
-      'gemini-2.5-flash-lite',
-      'gemini-2.5-pro'
+      process.env.AI_MODEL || 'gemini-3.8-flash',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite'
     ]));
 
     const contents = [];
