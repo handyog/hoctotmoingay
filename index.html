@@ -12023,16 +12023,78 @@ function xoaGeminiKey() {
     showToast("Đã xóa mã Gemini Key trên trình duyệt.", "info");
 }
 
+function formatLatexInline(mathStr) {
+    let s = mathStr;
+    const subMap = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','a':'ₐ','e':'ₑ','h':'ₕ','i':'ᵢ','k':'ₖ','l':'ₗ','m':'ₘ','n':'ₙ','o':'ₒ','p':'ₚ','r':'ᵣ','s':'ₛ','t':'ₜ','x':'ₓ'};
+    const supMap = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','n':'ⁿ','i':'ⁱ'};
+    s = s.replace(/\\text\{([^}]*)\}/g, '$1')
+         .replace(/\\mathrm\{([^}]*)\}/g, '$1')
+         .replace(/\\textbf\{([^}]*)\}/g, '$1')
+         .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
+         .replace(/\\sqrt\{([^}]*)\}/g, '√($1)')
+         .replace(/\\rightleftharpoons/g, '⇌')
+         .replace(/\\leftrightarrow/g, '↔')
+         .replace(/\\longrightarrow|\\Rightarrow|\\rightarrow|\\to/g, '→')
+         .replace(/\\Leftarrow|\\leftarrow/g, '←')
+         .replace(/\\Delta/g, 'Δ').replace(/\\alpha/g, 'α').replace(/\\beta/g, 'β').replace(/\\gamma/g, 'γ').replace(/\\pi/g, 'π').replace(/\\omega/g, 'ω').replace(/\\lambda/g, 'λ').replace(/\\mu/g, 'μ').replace(/\\sigma/g, 'σ').replace(/\\phi|\\varphi/g, 'φ').replace(/\\theta/g, 'θ')
+         .replace(/\\times|\\cdot/g, '×')
+         .replace(/\\div/g, '÷')
+         .replace(/\\pm/g, '±')
+         .replace(/\\leq|\\le/g, '≤')
+         .replace(/\\geq|\\ge/g, '≥')
+         .replace(/\\neq|\\ne/g, '≠')
+         .replace(/\\approx/g, '≈')
+         .replace(/\\infty/g, '∞')
+         .replace(/\\circ/g, '°')
+         .replace(/\\degree/g, '°')
+         .replace(/\\in/g, '∈')
+         .replace(/\\notin/g, '∉')
+         .replace(/\\subset/g, '⊂')
+         .replace(/\\cup/g, '∪').replace(/\\cap/g, '∩')
+         .replace(/\\sum/g, '∑').replace(/\\int/g, '∫')
+         .replace(/\\quad|\\qquad|\\,|\\;|\\!/g, ' ')
+         .replace(/\\left|\\right/g, '');
+    // Subscripts _x or _{...}
+    s = s.replace(/\_\{([^}]+)\}/g, (_, g) => g.split('').map(c => subMap[c] || c).join(''));
+    s = s.replace(/\_([0-9a-zA-Z+-])/g, (_, c) => subMap[c] || c);
+    // Superscripts ^x or ^{...}
+    s = s.replace(/\^\{([^}]+)\}/g, (_, g) => g.split('').map(c => supMap[c] || c).join(''));
+    s = s.replace(/\^([0-9+-ni])/g, (_, c) => supMap[c] || c);
+    return s.replace(/[{}]/g, '').trim();
+}
+
 function formatSimpleMarkdown(str) {
     if (!str) return '';
-    const esc = String(str)
+    let out = String(str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
-    return esc
+    // Convert display $$...$$ and inline $...$ math cleanly
+    out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => `<div style="margin:6px 0;padding:6px 10px;background:rgba(15,157,118,0.06);border-radius:8px;font-weight:600;">${formatLatexInline(m)}</div>`);
+    out = out.replace(/\$([^$\n]+?)\$/g, (_, m) => `<span style="font-weight:600;">${formatLatexInline(m)}</span>`);
+    // Process line-by-line for headings, hr, bullets
+    const lines = out.split(/\r?\n/);
+    const rendered = lines.map(line => {
+        const t = line.trim();
+        if (/^---+$/.test(t) || /^\*\*\*+$/.test(t)) {
+            return '<hr style="border:none;border-top:1px solid rgba(0,0,0,0.08);margin:10px 0;">';
+        }
+        const hMatch = t.match(/^(#{1,4})\s+(.+)$/);
+        if (hMatch) {
+            return `<div style="font-weight:800;font-size:14.5px;margin:10px 0 4px;color:var(--accent-bright,#0b7d5d);">${hMatch[2]}</div>`;
+        }
+        const bMatch = t.match(/^[*\-]\s+(.+)$/);
+        if (bMatch) {
+            return `<div style="padding-left:14px;position:relative;margin:3px 0;"><span style="position:absolute;left:2px;color:var(--accent-bright,#0b7d5d);font-weight:800;">•</span>${bMatch[1]}</div>`;
+        }
+        return line;
+    }).join('<br>');
+    return rendered
+        .replace(/(<br>)+(<hr|<div)/g, '$2')
+        .replace(/(<\/div>|<hr[^>]*>)(<br>)+/g, '$1')
         .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-        .replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,0.06);padding:1px 5px;border-radius:4px;">$1</code>')
-        .replace(/\n/g, '<br>');
+        .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<i>$2</i>')
+        .replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,0.06);padding:1px 5px;border-radius:4px;">$1</code>');
 }
 
 // Upgrade appendChatMsg to render readable bold/linebreaks
@@ -12075,7 +12137,7 @@ function buildSmartSystemPrompt(payload) {
             : (lvl === 3
                 ? 'Đang ở nấc gợi ý 3/3: hướng dẫn gần hoàn chỉnh, nếu học sinh hỏi trực tiếp đáp án hoặc đưa ra lựa chọn (như "câu 1 là đáp án A") thì HÃY nhận xét thẳng đúng hay sai và giải thích rõ vì sao!'
                 : 'Nếu học sinh đã đưa ra đáp án (vd: "câu 1 là A"), HÃY kiểm tra và phản hồi đúng/sai ngay rồi giải thích ngắn gọn. Nếu học sinh hỏi "cho đáp án câu X" hoặc hỏi bài cụ thể, hãy trích đúng nội dung câu đó từ đề bài (nếu có đính kèm), giải thích kiến thức + công thức + bước gợi ý rõ ràng, KHÔNG trả lời chung chung sáo rỗng.');
-        return `Bạn là Gia Sư Rồng Thông Thái trên website học tập HOCTOTMOINGAY (Việt Nam), chuyên môn ${subj}, mục tiêu học sinh là học lực ${goal}. Trả lời hoàn toàn bằng tiếng Việt rõ ràng, thân thiện, thông minh, dễ hiểu. ${guideRule}`;
+        return `Bạn là Gia Sư Rồng Thông Thái trên website học tập HOCTOTMOINGAY (Việt Nam), chuyên môn ${subj}, mục tiêu học sinh là học lực ${goal}. Trả lời hoàn toàn bằng tiếng Việt rõ ràng, thân thiện, dễ hiểu. TUYỆT ĐỐI KHÔNG dùng mã LaTeX kiểu $...$, \text{}, \rightarrow, \Delta; hãy viết ký hiệu Unicode đẹp trực tiếp như H₂, I₂, ⇌, →, ΔrH⁰, x², x³, ≤, ≥, ×, ÷. ${guideRule}`;
     }
     if (payload.mode === 'debug_handwriting') {
         return `Bạn là chuyên gia chấm bài ${subj} trên HOCTOTMOINGAY. Hãy soi kỹ ảnh bài làm hoặc lời giải học sinh gửi, chỉ ra CHÍNH XÁC dòng/bước sai đầu tiên (nếu có), giải thích lỗi sai và hướng dẫn sửa lại cho đúng. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.`;
